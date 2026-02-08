@@ -1,0 +1,784 @@
+-- NULLHEX DESYNC - PREMIUM EDITION
+-- Redesigned with modern UI and smooth animations
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local Humanoid = Character:WaitForChild("Humanoid")
+local HumanoidRootPart = Character:WaitForChild("HumanoidRootPart")
+local Camera = Workspace.CurrentCamera
+
+-- Configuration
+local Config = {
+    ToggleKey = Enum.KeyCode.RightControl,
+    DesyncEnabled = false,
+    ShowServerModel = false
+}
+
+-- State Management
+local State = {
+    FrozenCFrame = nil,
+    FrozenPosition = nil,
+    ServerModel = nil,
+    IsActive = false,
+    Connections = {},
+    CameraAnchor = nil,
+    RealPlayerCFrame = nil,
+    OriginalHipHeight = nil,
+    PhysicsOptimized = false
+}
+
+-- Theme Colors
+local Theme = {
+    Primary = Color3.fromRGB(138, 43, 226),      -- Purple
+    Secondary = Color3.fromRGB(75, 0, 130),      -- Dark Purple
+    Background = Color3.fromRGB(15, 15, 20),     -- Dark Background
+    Surface = Color3.fromRGB(25, 25, 35),        -- Surface
+    Accent = Color3.fromRGB(255, 50, 150),       -- Pink Accent
+    Success = Color3.fromRGB(46, 213, 115),      -- Green
+    Warning = Color3.fromRGB(255, 159, 67),      -- Orange
+    Text = Color3.fromRGB(255, 255, 255),        -- White
+    TextDim = Color3.fromRGB(150, 150, 170)      -- Dim White
+}
+
+-- Utility Functions
+local function Tween(object, properties, duration, style)
+    local tweenInfo = TweenInfo.new(duration or 0.3, style or Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local tween = TweenService:Create(object, tweenInfo, properties)
+    tween:Play()
+    return tween
+end
+
+local function CreateGlow(parent, color, size)
+    local glow = Instance.new("ImageLabel")
+    glow.Name = "Glow"
+    glow.BackgroundTransparency = 1
+    glow.Position = UDim2.new(0.5, 0, 0.5, 0)
+    glow.Size = UDim2.new(1, size or 50, 1, size or 50)
+    glow.AnchorPoint = Vector2.new(0.5, 0.5)
+    glow.Image = "rbxasset://textures/ui/Glow.png"
+    glow.ImageColor3 = color
+    glow.ImageTransparency = 0.5
+    glow.ZIndex = parent.ZIndex - 1
+    glow.Parent = parent
+    return glow
+end
+
+local function ShowNotification(title, message, duration, notifType)
+    local color = notifType == "success" and Theme.Success or (notifType == "warning" and Theme.Warning or Theme.Accent)
+    
+    local notif = Instance.new("Frame")
+    notif.Name = "Notification"
+    notif.BackgroundColor3 = Theme.Surface
+    notif.BorderSizePixel = 0
+    notif.Position = UDim2.new(1, 20, 0.95, 0)
+    notif.Size = UDim2.new(0, 320, 0, 90)
+    notif.AnchorPoint = Vector2.new(0, 1)
+    notif.ZIndex = 10000
+    
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 15)
+    corner.Parent = notif
+    
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = color
+    stroke.Thickness = 2
+    stroke.Parent = notif
+    
+    CreateGlow(notif, color, 60)
+    
+    local titleLabel = Instance.new("TextLabel")
+    titleLabel.BackgroundTransparency = 1
+    titleLabel.Position = UDim2.new(0, 20, 0, 15)
+    titleLabel.Size = UDim2.new(1, -40, 0, 25)
+    titleLabel.Font = Enum.Font.GothamBold
+    titleLabel.Text = title
+    titleLabel.TextColor3 = color
+    titleLabel.TextSize = 16
+    titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+    titleLabel.ZIndex = 10001
+    titleLabel.Parent = notif
+    
+    local messageLabel = Instance.new("TextLabel")
+    messageLabel.BackgroundTransparency = 1
+    messageLabel.Position = UDim2.new(0, 20, 0, 45)
+    messageLabel.Size = UDim2.new(1, -40, 0, 35)
+    messageLabel.Font = Enum.Font.Gotham
+    messageLabel.Text = message
+    messageLabel.TextColor3 = Theme.TextDim
+    messageLabel.TextSize = 12
+    messageLabel.TextWrapped = true
+    messageLabel.TextXAlignment = Enum.TextXAlignment.Left
+    messageLabel.TextYAlignment = Enum.TextYAlignment.Top
+    messageLabel.ZIndex = 10001
+    messageLabel.Parent = notif
+    
+    notif.Parent = game:GetService("CoreGui").RobloxGui
+    
+    Tween(notif, {Position = UDim2.new(1, -340, 0.95, 0)}, 0.5, Enum.EasingStyle.Back)
+    
+    task.delay(duration or 3, function()
+        Tween(notif, {Position = UDim2.new(1, 20, 0.95, 0)}, 0.4)
+        task.wait(0.4)
+        notif:Destroy()
+    end)
+end
+
+-- Desync Core Functions
+local DesyncCore = {}
+
+function DesyncCore:CreateCameraAnchor()
+    local anchor = Instance.new("Part")
+    anchor.Name = "CameraAnchor"
+    anchor.Size = Vector3.new(2, 2, 2)
+    anchor.Transparency = 1
+    anchor.CanCollide = false
+    anchor.Anchored = true
+    anchor.CFrame = HumanoidRootPart.CFrame
+    anchor.Parent = Workspace
+    State.CameraAnchor = anchor
+    return anchor
+end
+
+function DesyncCore:UpdateCameraAnchor()
+    State.Connections.AnchorUpdate = RunService.RenderStepped:Connect(function()
+        if State.CameraAnchor and HumanoidRootPart and Config.DesyncEnabled then
+            State.CameraAnchor.CFrame = HumanoidRootPart.CFrame
+        end
+    end)
+end
+
+function DesyncCore:SetupCamera()
+    self:CreateCameraAnchor()
+    self:UpdateCameraAnchor()
+    Camera.CameraSubject = State.CameraAnchor
+    
+    State.Connections.CameraControl = RunService.RenderStepped:Connect(function()
+        if Config.DesyncEnabled and State.CameraAnchor then
+            if Camera.CameraSubject ~= State.CameraAnchor then
+                Camera.CameraSubject = State.CameraAnchor
+            end
+        end
+    end)
+end
+
+function DesyncCore:RestoreCamera()
+    if State.CameraAnchor then
+        State.CameraAnchor:Destroy()
+        State.CameraAnchor = nil
+    end
+    Camera.CameraSubject = Humanoid
+end
+
+function DesyncCore:CreateServerModel()
+    if State.ServerModel then
+        State.ServerModel:Destroy()
+    end
+    
+    if Config.ShowServerModel then
+        local model = Instance.new("Model")
+        model.Name = "ServerPosition"
+        
+        -- Base platform
+        local base = Instance.new("Part")
+        base.Name = "Base"
+        base.Size = Vector3.new(4, 0.2, 4)
+        base.CFrame = State.FrozenCFrame * CFrame.new(0, -3, 0)
+        base.Anchored = true
+        base.CanCollide = false
+        base.Transparency = 0.3
+        base.Material = Enum.Material.Neon
+        base.Color = Theme.Accent
+        base.Parent = model
+        Instance.new("CylinderMesh").Parent = base
+        
+        -- Vertical beam
+        local beam = Instance.new("Part")
+        beam.Name = "Beam"
+        beam.Size = Vector3.new(0.3, 50, 0.3)
+        beam.CFrame = State.FrozenCFrame * CFrame.new(0, 25, 0)
+        beam.Anchored = true
+        beam.CanCollide = false
+        beam.Transparency = 0.5
+        beam.Material = Enum.Material.Neon
+        beam.Color = Theme.Primary
+        beam.Parent = model
+        
+        -- Character indicator
+        local indicator = Instance.new("Part")
+        indicator.Name = "Indicator"
+        indicator.Size = HumanoidRootPart.Size
+        indicator.CFrame = State.FrozenCFrame
+        indicator.Anchored = true
+        indicator.CanCollide = false
+        indicator.Transparency = 0.7
+        indicator.Material = Enum.Material.ForceField
+        indicator.Color = Theme.Accent
+        indicator.CastShadow = false
+        indicator.Parent = model
+        
+        model.Parent = Workspace
+        State.ServerModel = model
+        
+        -- Rotation animation
+        spawn(function()
+            local rotation = 0
+            while State.ServerModel and State.ServerModel.Parent do
+                rotation = rotation + 2
+                if base and base.Parent then
+                    base.CFrame = State.FrozenCFrame * CFrame.new(0, -3, 0) * CFrame.Angles(0, math.rad(rotation), 0)
+                end
+                RunService.Heartbeat:Wait()
+            end
+        end)
+    end
+end
+
+function DesyncCore:OptimizePhysics()
+    if not State.PhysicsOptimized then
+        State.OriginalHipHeight = Humanoid.HipHeight
+        State.PhysicsOptimized = true
+    end
+end
+
+function DesyncCore:RestorePhysics()
+    if State.PhysicsOptimized then
+        if State.OriginalHipHeight then
+            Humanoid.HipHeight = State.OriginalHipHeight
+        end
+        State.PhysicsOptimized = false
+    end
+end
+
+function DesyncCore:Start()
+    if not State.IsActive then
+        State.IsActive = true
+        State.FrozenCFrame = HumanoidRootPart.CFrame
+        State.FrozenPosition = HumanoidRootPart.Position
+        
+        self:SetupCamera()
+        self:CreateServerModel()
+        self:OptimizePhysics()
+        
+        pcall(function()
+            HumanoidRootPart:SetNetworkOwner(nil)
+        end)
+        
+        State.Connections.MainLoop = RunService.Heartbeat:Connect(function()
+            if Config.DesyncEnabled and HumanoidRootPart then
+                local realCFrame = HumanoidRootPart.CFrame
+                local realVelocity = HumanoidRootPart.AssemblyLinearVelocity
+                
+                State.RealPlayerCFrame = realCFrame
+                
+                HumanoidRootPart.CFrame = State.FrozenCFrame
+                HumanoidRootPart.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+                
+                RunService.RenderStepped:Wait()
+                
+                if HumanoidRootPart then
+                    HumanoidRootPart.CFrame = realCFrame
+                    HumanoidRootPart.AssemblyLinearVelocity = realVelocity
+                end
+            end
+        end)
+        
+        ShowNotification("DESYNC ACTIVE", "Server frozen! Camera following your real position!", 3, "success")
+    end
+end
+
+function DesyncCore:Stop()
+    if State.IsActive then
+        State.IsActive = false
+        
+        self:RestoreCamera()
+        self:RestorePhysics()
+        
+        for _, connection in pairs(State.Connections) do
+            connection:Disconnect()
+        end
+        State.Connections = {}
+        
+        pcall(function()
+            HumanoidRootPart:SetNetworkOwnershipAuto()
+        end)
+        
+        if State.ServerModel then
+            State.ServerModel:Destroy()
+            State.ServerModel = nil
+        end
+        
+        State.FrozenCFrame = nil
+        State.FrozenPosition = nil
+        
+        ShowNotification("DESYNC DISABLED", "Camera and position restored.", 2, "warning")
+    end
+end
+
+-- GUI Creation
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "DesyncGUI_V2"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = game:GetService("CoreGui").RobloxGui
+
+-- Main Frame
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.BackgroundColor3 = Theme.Background
+MainFrame.BorderSizePixel = 0
+MainFrame.Position = UDim2.new(0.5, -250, 0.5, -225)
+MainFrame.Size = UDim2.new(0, 500, 0, 450)
+MainFrame.ZIndex = 9000
+MainFrame.Parent = ScreenGui
+
+local MainCorner = Instance.new("UICorner")
+MainCorner.CornerRadius = UDim.new(0, 20)
+MainCorner.Parent = MainFrame
+
+local MainStroke = Instance.new("UIStroke")
+MainStroke.Color = Theme.Primary
+MainStroke.Thickness = 3
+MainStroke.Transparency = 0.2
+MainStroke.Parent = MainFrame
+
+-- Gradient
+local Gradient = Instance.new("UIGradient")
+Gradient.Color = ColorSequence.new(Theme.Background, Theme.Surface)
+Gradient.Rotation = 45
+Gradient.Parent = MainFrame
+
+CreateGlow(MainFrame, Theme.Primary, 80)
+
+-- Drag functionality
+local dragging = false
+local dragInput, dragStart, startPos
+
+local function update(input)
+    local delta = input.Position - dragStart
+    if dragging and delta.Magnitude > 5 then
+        MainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
+end
+
+MainFrame.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPos = MainFrame.Position
+        
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+            end
+        end)
+    end
+end)
+
+MainFrame.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput = input
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if input == dragInput and dragging then
+        update(input)
+    end
+end)
+
+-- Header
+local Header = Instance.new("Frame")
+Header.Name = "Header"
+Header.BackgroundColor3 = Theme.Surface
+Header.BorderSizePixel = 0
+Header.Size = UDim2.new(1, 0, 0, 70)
+Header.ZIndex = 9001
+Header.Parent = MainFrame
+
+local HeaderCorner = Instance.new("UICorner")
+HeaderCorner.CornerRadius = UDim.new(0, 20)
+HeaderCorner.Parent = Header
+
+-- Logo
+local Logo = Instance.new("Frame")
+Logo.Name = "Logo"
+Logo.BackgroundColor3 = Theme.Primary
+Logo.Position = UDim2.new(0, 20, 0.5, -20)
+Logo.Size = UDim2.new(0, 40, 0, 40)
+Logo.BorderSizePixel = 0
+Logo.ZIndex = 9002
+Logo.Parent = Header
+
+local LogoCorner = Instance.new("UICorner")
+LogoCorner.CornerRadius = UDim.new(0, 10)
+LogoCorner.Parent = Logo
+
+CreateGlow(Logo, Theme.Primary, 40)
+
+-- Title
+local Title = Instance.new("TextLabel")
+Title.Name = "Title"
+Title.BackgroundTransparency = 1
+Title.Position = UDim2.new(0, 70, 0, 15)
+Title.Size = UDim2.new(0, 250, 0, 28)
+Title.Font = Enum.Font.GothamBold
+Title.Text = "NULLHEX DESYNC"
+Title.TextColor3 = Theme.Primary
+Title.TextSize = 20
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.ZIndex = 9002
+Title.Parent = Header
+
+local Subtitle = Instance.new("TextLabel")
+Subtitle.BackgroundTransparency = 1
+Subtitle.Position = UDim2.new(0, 70, 0, 43)
+Subtitle.Size = UDim2.new(0, 250, 0, 18)
+Subtitle.Font = Enum.Font.Gotham
+Subtitle.Text = "Premium Edition | Redesigned"
+Subtitle.TextColor3 = Theme.TextDim
+Subtitle.TextSize = 11
+Subtitle.TextXAlignment = Enum.TextXAlignment.Left
+Subtitle.ZIndex = 9002
+Subtitle.Parent = Header
+
+-- Status Indicator
+local StatusFrame = Instance.new("Frame")
+StatusFrame.Name = "Status"
+StatusFrame.BackgroundColor3 = Theme.Surface
+StatusFrame.BorderSizePixel = 0
+StatusFrame.Position = UDim2.new(1, -120, 0.5, -18)
+StatusFrame.Size = UDim2.new(0, 100, 0, 36)
+StatusFrame.ZIndex = 9002
+StatusFrame.Parent = Header
+
+Instance.new("UICorner", StatusFrame).CornerRadius = UDim.new(0, 12)
+
+local StatusStroke = Instance.new("UIStroke")
+StatusStroke.Color = Theme.Secondary
+StatusStroke.Thickness = 2
+StatusStroke.Transparency = 0.5
+StatusStroke.Parent = StatusFrame
+
+local StatusDot = Instance.new("Frame")
+StatusDot.Name = "Dot"
+StatusDot.BackgroundColor3 = Theme.Secondary
+StatusDot.BorderSizePixel = 0
+StatusDot.Position = UDim2.new(0, 12, 0.5, -6)
+StatusDot.Size = UDim2.new(0, 12, 0, 12)
+StatusDot.ZIndex = 9003
+StatusDot.Parent = StatusFrame
+
+Instance.new("UICorner", StatusDot).CornerRadius = UDim.new(1, 0)
+
+local StatusText = Instance.new("TextLabel")
+StatusText.BackgroundTransparency = 1
+StatusText.Position = UDim2.new(0, 28, 0, 0)
+StatusText.Size = UDim2.new(1, -32, 1, 0)
+StatusText.Font = Enum.Font.GothamBold
+StatusText.Text = "SYNCED"
+StatusText.TextColor3 = Theme.Text
+StatusText.TextSize = 12
+StatusText.TextXAlignment = Enum.TextXAlignment.Left
+StatusText.ZIndex = 9003
+StatusText.Parent = StatusFrame
+
+-- Close Button
+local CloseButton = Instance.new("TextButton")
+CloseButton.Name = "Close"
+CloseButton.BackgroundColor3 = Theme.Surface
+CloseButton.BorderSizePixel = 0
+CloseButton.Position = UDim2.new(1, -50, 0.5, -18)
+CloseButton.Size = UDim2.new(0, 36, 0, 36)
+CloseButton.Font = Enum.Font.GothamBold
+CloseButton.Text = "×"
+CloseButton.TextColor3 = Theme.Text
+CloseButton.TextSize = 18
+CloseButton.ZIndex = 9003
+CloseButton.AutoButtonColor = false
+CloseButton.Parent = Header
+
+Instance.new("UICorner", CloseButton).CornerRadius = UDim.new(0, 12)
+
+CloseButton.MouseEnter:Connect(function()
+    Tween(CloseButton, {BackgroundColor3 = Theme.Accent}, 0.2)
+end)
+
+CloseButton.MouseLeave:Connect(function()
+    Tween(CloseButton, {BackgroundColor3 = Theme.Surface}, 0.2)
+end)
+
+CloseButton.MouseButton1Click:Connect(function()
+    MainFrame.Visible = false
+end)
+
+-- Content Area
+local Content = Instance.new("Frame")
+Content.Name = "Content"
+Content.BackgroundTransparency = 1
+Content.Position = UDim2.new(0, 20, 0, 85)
+Content.Size = UDim2.new(1, -40, 1, -105)
+Content.ZIndex = 9001
+Content.Parent = MainFrame
+
+-- Section Header
+local SectionHeader = Instance.new("TextLabel")
+SectionHeader.BackgroundTransparency = 1
+SectionHeader.Size = UDim2.new(1, 0, 0, 30)
+SectionHeader.Font = Enum.Font.GothamBold
+SectionHeader.Text = "DESYNC CONTROLS"
+SectionHeader.TextColor3 = Theme.Accent
+SectionHeader.TextSize = 15
+SectionHeader.TextXAlignment = Enum.TextXAlignment.Left
+SectionHeader.ZIndex = 9002
+SectionHeader.Parent = Content
+
+local SectionLine = Instance.new("Frame")
+SectionLine.BackgroundColor3 = Theme.Accent
+SectionLine.BorderSizePixel = 0
+SectionLine.Position = UDim2.new(0, 0, 1, -2)
+SectionLine.Size = UDim2.new(0.3, 0, 0, 2)
+SectionLine.ZIndex = 9002
+SectionLine.Parent = SectionHeader
+
+-- Toggle Button Creator
+local function CreateToggle(parent, title, description, yPos, callback)
+    local ToggleFrame = Instance.new("Frame")
+    ToggleFrame.BackgroundColor3 = Theme.Surface
+    ToggleFrame.BorderSizePixel = 0
+    ToggleFrame.Position = UDim2.new(0, 0, 0, yPos)
+    ToggleFrame.Size = UDim2.new(1, 0, 0, 60)
+    ToggleFrame.ZIndex = 9002
+    ToggleFrame.Parent = parent
+    
+    Instance.new("UICorner", ToggleFrame).CornerRadius = UDim.new(0, 14)
+    
+    local ToggleStroke = Instance.new("UIStroke")
+    ToggleStroke.Color = Theme.Primary
+    ToggleStroke.Thickness = 1
+    ToggleStroke.Transparency = 0.7
+    ToggleStroke.Parent = ToggleFrame
+    
+    local TitleLabel = Instance.new("TextLabel")
+    TitleLabel.BackgroundTransparency = 1
+    TitleLabel.Position = UDim2.new(0, 16, 0, 10)
+    TitleLabel.Size = UDim2.new(1, -110, 0, 20)
+    TitleLabel.Font = Enum.Font.GothamBold
+    TitleLabel.Text = title
+    TitleLabel.TextColor3 = Theme.Text
+    TitleLabel.TextSize = 14
+    TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+    TitleLabel.ZIndex = 9003
+    TitleLabel.Parent = ToggleFrame
+    
+    local DescLabel = Instance.new("TextLabel")
+    DescLabel.BackgroundTransparency = 1
+    DescLabel.Position = UDim2.new(0, 16, 0, 32)
+    DescLabel.Size = UDim2.new(1, -110, 0, 22)
+    DescLabel.Font = Enum.Font.Gotham
+    DescLabel.Text = description
+    DescLabel.TextColor3 = Theme.TextDim
+    DescLabel.TextSize = 10
+    DescLabel.TextWrapped = true
+    DescLabel.TextXAlignment = Enum.TextXAlignment.Left
+    DescLabel.ZIndex = 9003
+    DescLabel.Parent = ToggleFrame
+    
+    local ToggleBack = Instance.new("Frame")
+    ToggleBack.BackgroundColor3 = Theme.Background
+    ToggleBack.BorderSizePixel = 0
+    ToggleBack.Position = UDim2.new(1, -70, 0.5, -16)
+    ToggleBack.Size = UDim2.new(0, 56, 0, 32)
+    ToggleBack.ZIndex = 9003
+    ToggleBack.Parent = ToggleFrame
+    
+    Instance.new("UICorner", ToggleBack).CornerRadius = UDim.new(1, 0)
+    
+    local ToggleKnob = Instance.new("Frame")
+    ToggleKnob.BackgroundColor3 = Theme.Text
+    ToggleKnob.BorderSizePixel = 0
+    ToggleKnob.Position = UDim2.new(0, 4, 0.5, -12)
+    ToggleKnob.Size = UDim2.new(0, 24, 0, 24)
+    ToggleKnob.ZIndex = 9004
+    ToggleKnob.Parent = ToggleBack
+    
+    Instance.new("UICorner", ToggleKnob).CornerRadius = UDim.new(1, 0)
+    CreateGlow(ToggleKnob, Theme.Text, 30)
+    
+    local toggled = false
+    
+    local ToggleButton = Instance.new("TextButton")
+    ToggleButton.BackgroundTransparency = 1
+    ToggleButton.Size = UDim2.new(1, 0, 1, 0)
+    ToggleButton.Text = ""
+    ToggleButton.ZIndex = 9005
+    ToggleButton.Parent = ToggleFrame
+    
+    ToggleButton.MouseButton1Click:Connect(function()
+        toggled = not toggled
+        callback(toggled)
+        
+        if toggled then
+            Tween(ToggleKnob, {Position = UDim2.new(1, -28, 0.5, -12)}, 0.3, Enum.EasingStyle.Back)
+            Tween(ToggleBack, {BackgroundColor3 = Theme.Primary}, 0.3)
+            Tween(ToggleStroke, {Transparency = 0.3, Color = Theme.Primary}, 0.3)
+        else
+            Tween(ToggleKnob, {Position = UDim2.new(0, 4, 0.5, -12)}, 0.3, Enum.EasingStyle.Back)
+            Tween(ToggleBack, {BackgroundColor3 = Theme.Background}, 0.3)
+            Tween(ToggleStroke, {Transparency = 0.7, Color = Theme.Primary}, 0.3)
+        end
+    end)
+    
+    ToggleButton.MouseEnter:Connect(function()
+        Tween(ToggleFrame, {BackgroundColor3 = Color3.fromRGB(35, 35, 45)}, 0.2)
+    end)
+    
+    ToggleButton.MouseLeave:Connect(function()
+        Tween(ToggleFrame, {BackgroundColor3 = Theme.Surface}, 0.2)
+    end)
+end
+
+-- Create Toggles
+CreateToggle(Content, "Enable Desync", "Freezes character position on server, allows client control", 40, function(state)
+    Config.DesyncEnabled = state
+    if state then
+        -- Save current position
+        local originalPosition = HumanoidRootPart.CFrame
+        
+        -- Teleport to target coordinates
+        HumanoidRootPart.CFrame = CFrame.new(57, 103, 44)
+        task.wait(0.1)
+        
+        -- Start desync
+        DesyncCore:Start()
+        task.wait(0.1)
+        
+        -- Teleport back to original position
+        HumanoidRootPart.CFrame = originalPosition
+        
+        StatusDot.BackgroundColor3 = Theme.Success
+        StatusText.Text = "DESYNCED"
+        Tween(StatusStroke, {Color = Theme.Success, Transparency = 0.2}, 0.3)
+    else
+        DesyncCore:Stop()
+        StatusDot.BackgroundColor3 = Theme.Secondary
+        StatusText.Text = "SYNCED"
+        Tween(StatusStroke, {Color = Theme.Secondary, Transparency = 0.5}, 0.3)
+    end
+end)
+
+CreateToggle(Content, "Show Server Position", "Visualize where players see your character", 110, function(state)
+    Config.ShowServerModel = state
+    if state and Config.DesyncEnabled then
+        DesyncCore:CreateServerModel()
+    elseif not state and State.ServerModel then
+        State.ServerModel:Destroy()
+        State.ServerModel = nil
+    end
+end)
+
+-- Stats Panel
+local StatsPanel = Instance.new("Frame")
+StatsPanel.BackgroundColor3 = Theme.Surface
+StatsPanel.BorderSizePixel = 0
+StatsPanel.Position = UDim2.new(0, 0, 0, 180)
+StatsPanel.Size = UDim2.new(1, 0, 0, 110)
+StatsPanel.ZIndex = 9002
+StatsPanel.Parent = Content
+
+Instance.new("UICorner", StatsPanel).CornerRadius = UDim.new(0, 14)
+
+local StatsStroke = Instance.new("UIStroke")
+StatsStroke.Color = Theme.Primary
+StatsStroke.Thickness = 1
+StatsStroke.Transparency = 0.7
+StatsStroke.Parent = StatsPanel
+
+local StatsGradient = Instance.new("UIGradient")
+StatsGradient.Color = ColorSequence.new(Theme.Surface, Theme.Background)
+StatsGradient.Rotation = 135
+StatsGradient.Parent = StatsPanel
+
+local StatsTitle = Instance.new("TextLabel")
+StatsTitle.BackgroundTransparency = 1
+StatsTitle.Position = UDim2.new(0, 16, 0, 10)
+StatsTitle.Size = UDim2.new(1, -32, 0, 20)
+StatsTitle.Font = Enum.Font.GothamBold
+StatsTitle.Text = "POSITION MONITORING"
+StatsTitle.TextColor3 = Theme.Accent
+StatsTitle.TextSize = 13
+StatsTitle.TextXAlignment = Enum.TextXAlignment.Left
+StatsTitle.ZIndex = 9003
+StatsTitle.Parent = StatsPanel
+
+local StatsText = Instance.new("TextLabel")
+StatsText.BackgroundTransparency = 1
+StatsText.Position = UDim2.new(0, 16, 0, 35)
+StatsText.Size = UDim2.new(1, -32, 1, -45)
+StatsText.Font = Enum.Font.Code
+StatsText.Text = "Enable desync to monitor...\n\nClient: N/A | Server: N/A\nDistance: N/A"
+StatsText.TextColor3 = Theme.TextDim
+StatsText.TextSize = 11
+StatsText.TextWrapped = true
+StatsText.TextXAlignment = Enum.TextXAlignment.Left
+StatsText.TextYAlignment = Enum.TextYAlignment.Top
+StatsText.ZIndex = 9003
+StatsText.Parent = StatsPanel
+
+-- Update Stats
+RunService.RenderStepped:Connect(function()
+    if Config.DesyncEnabled and HumanoidRootPart and State.FrozenPosition then
+        local clientPos = HumanoidRootPart.Position
+        local serverPos = State.FrozenPosition
+        local distance = (clientPos - serverPos).Magnitude
+        
+        StatsText.Text = string.format(
+            "Active - Monitoring positions\n\nClient: [%.0f, %.0f, %.0f]\nServer: [%.0f, %.0f, %.0f]\nDistance: %.1f studs",
+            clientPos.X, clientPos.Y, clientPos.Z,
+            serverPos.X, serverPos.Y, serverPos.Z,
+            distance
+        )
+    else
+        StatsText.Text = "Enable desync to monitor...\n\nClient: N/A | Server: N/A\nDistance: N/A"
+    end
+end)
+
+-- Toggle GUI Visibility
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if not gameProcessed and input.KeyCode == Config.ToggleKey then
+        MainFrame.Visible = not MainFrame.Visible
+        if MainFrame.Visible then
+            Tween(MainFrame, {Size = UDim2.new(0, 500, 0, 450)}, 0.4, Enum.EasingStyle.Back)
+        end
+    end
+end)
+
+-- Character Reset Handler
+LocalPlayer.CharacterAdded:Connect(function(newChar)
+    task.wait(1)
+    Character = newChar
+    Humanoid = newChar:WaitForChild("Humanoid")
+    HumanoidRootPart = newChar:WaitForChild("HumanoidRootPart")
+    Camera = Workspace.CurrentCamera
+    
+    if Config.DesyncEnabled then
+        Config.DesyncEnabled = false
+        DesyncCore:Stop()
+        StatusDot.BackgroundColor3 = Theme.Secondary
+        StatusText.Text = "SYNCED"
+        ShowNotification("DESYNC RESET", "Character respawned.", 2, "warning")
+    end
+end)
+
+-- Initial Animation
+MainFrame.Size = UDim2.new(0, 0, 0, 0)
+MainFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+task.wait(0.1)
+Tween(MainFrame, {Size = UDim2.new(0, 500, 0, 450), Position = UDim2.new(0.5, -250, 0.5, -225)}, 0.6, Enum.EasingStyle.Back)
+
+ShowNotification("NULLHEX DESYNC", "Loaded! Press " .. Config.ToggleKey.Name .. " to toggle", 4, "success")
